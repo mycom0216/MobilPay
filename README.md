@@ -34,3 +34,17 @@ KG모빌리언스·카드사·은행·각 브랜드 POS와 연결되지 않은 �
 ![실행 결과](docs/images/test_result.jpg)
 
 (스크립트는 같은 결과를 `docs/images/test_report.html` 로도 저장합니다.)
+
+## 일 정산 실행 화면
+
+`python scripts/demo_settlement.py` — 데모 거래를 전일로 옮긴 뒤 실제 정산 API 를 호출합니다.
+세븐일레븐 2026-11-29: 승인 12,000 − 취소 5,000 = 순매출 7,000 → 수수료(1.5%) 105 → **지급액 6,895원**.
+
+Swagger 에서 `POST /v1/admin/settlements/run` 실행 (200):
+
+![정산 Swagger 실행](docs/images/settlement_swagger.jpg)
+
+검증 결과 — 재실행 멱등, 당일 정산 거부, 지급완료 처리, 원장 차변=대변 일치, 가맹점 미지급금 0원:
+
+![정산 검증 결과 1](docs/images/settlement_result.jpg)
+![정산 검증 결과 2](docs/images/settlement_result_2.jpg)
