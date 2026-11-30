@@ -18,3 +18,19 @@ uvicorn app.main:app --reload     # Swagger: http://localhost:8000/docs
 
 ## 범위 고지
 KG모빌리언스·카드사·은행·각 브랜드 POS와 연결되지 않은 독자 구현입니다. 실서비스에는 전자금융업 등록, 입금(은행/PG) 연동, 본인확인, POS 연동 계약, 정보보호 인증이 필요합니다 (분석서 §8).
+
+## 실행 화면
+
+### Swagger UI (`http://localhost:8000/docs`)
+회원 · POS · 운영자 API 전체 20개 엔드포인트.
+
+![Swagger UI](docs/images/swagger.jpg)
+
+### 실제 서버 대상 통합 시나리오 실행 결과
+`python scripts/demo_flow.py` 로 실행 중인 서버에 HTTP 호출: 가입 → 충전 → 바코드 발급 → 세븐일레븐 POS 결제 →
+재전송(멱등) → 바코드 재사용 거부 → 서명 위조 거부 → 부분취소 → 취소 한도 초과 거부 → 잔액 검증(43,000원 일치).
+자동 테스트 `python -m pytest -q` 는 7 passed.
+
+![실행 결과](docs/images/test_result.jpg)
+
+(스크립트는 같은 결과를 `docs/images/test_report.html` 로도 저장합니다.)

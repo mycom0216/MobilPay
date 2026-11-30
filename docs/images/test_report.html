@@ -1,0 +1,106 @@
+<!doctype html><meta charset="utf-8"><title>MobilPay 실행 결과</title>
+<style>body{font:14px/1.5 'Malgun Gothic',sans-serif;max-width:900px;margin:24px auto;color:#222}
+h1{margin:0}.sum{padding:12px 16px;border-radius:8px;background:#e6f6ea;margin:12px 0}
+section{border:1px solid #ddd;border-radius:8px;padding:8px 14px;margin:10px 0}h3{margin:4px 0}
+.ok{background:#1a7f37;color:#fff;border-radius:4px;padding:1px 8px;font-size:12px}
+.ng{background:#c0392b;color:#fff;border-radius:4px;padding:1px 8px;font-size:12px}
+.req{font:12px Consolas,monospace;color:#555}pre{background:#f6f8fa;padding:8px;border-radius:6px;margin:6px 0;font-size:12px;white-space:pre-wrap}
+.bar{background:#fff;padding:6px;border:1px dashed #bbb;display:inline-block}</style>
+<h1>MobilPay 실행 결과</h1><div>대상 서버 http://localhost:8000 · 시나리오 14단계</div>
+<div class="sum"><b>전체 시나리오 통과</b> — 최종 잔액 43,000원 (기대 43,000원)</div><section><h3>1. 회원가입 <span class="ok">201</span></h3><div class="req">POST /v1/auth/signup</div><pre>{
+  &quot;member_id&quot;: 1,
+  &quot;wallet_id&quot;: 1
+}</pre></section><section><h3>2. 본인인증 반영(운영자) <span class="ok">200</span></h3><div class="req">POST /v1/admin/members/1/kyc</div><pre>{
+  &quot;member_id&quot;: 1,
+  &quot;kyc_verified&quot;: true
+}</pre></section><section><h3>3. 로그인 후 내 지갑 <span class="ok">200</span></h3><div class="req">GET /v1/me/wallet</div><pre>{
+  &quot;wallet_id&quot;: 1,
+  &quot;balance&quot;: 0,
+  &quot;status&quot;: &quot;ACTIVE&quot;,
+  &quot;kyc_verified&quot;: true
+}</pre></section><section><h3>4. 입금 확정 50,000원(운영자) <span class="ok">201</span></h3><div class="req">POST /v1/admin/deposits</div><pre>{
+  &quot;tx_id&quot;: 1,
+  &quot;balance_after&quot;: 50000,
+  &quot;created&quot;: true
+}</pre></section><section><h3>5. 입금통지 재수신 → 멱등(잔액 그대로) <span class="ok">200</span></h3><div class="req">POST /v1/admin/deposits</div><pre>{
+  &quot;tx_id&quot;: 1,
+  &quot;balance_after&quot;: 50000,
+  &quot;created&quot;: false
+}</pre></section><section><h3>6. 결제 바코드 발급(PIN) <span class="ok">200</span></h3><div class="req">GET /v1/me/barcodes/1</div><p>바코드 88308999831580626811 (3분, 1회용)</p><div class="bar"><svg xmlns="http://www.w3.org/2000/svg" width="330" height="90" viewBox="0 0 330 90"><rect width="100%" height="100%" fill="#fff"/><g fill="#000"><rect x="20" y="0" width="4" height="90"/><rect x="26" y="0" width="2" height="90"/><rect x="32" y="0" width="6" height="90"/><rect x="42" y="0" width="8" height="90"/><rect x="54" y="0" width="2" height="90"/><rect x="60" y="0" width="2" height="90"/><rect x="64" y="0" width="4" height="90"/><rect x="70" y="0" width="4" height="90"/><rect x="76" y="0" width="4" height="90"/><rect x="86" y="0" width="4" height="90"/><rect x="92" y="0" width="4" height="90"/><rect x="98" y="0" width="8" height="90"/><rect x="108" y="0" width="2" height="90"/><rect x="112" y="0" width="6" height="90"/><rect x="120" y="0" width="8" height="90"/><rect x="130" y="0" width="2" height="90"/><rect x="134" y="0" width="8" height="90"/><rect x="146" y="0" width="2" height="90"/><rect x="152" y="0" width="2" height="90"/><rect x="156" y="0" width="6" height="90"/><rect x="166" y="0" width="4" height="90"/><rect x="174" y="0" width="2" height="90"/><rect x="178" y="0" width="2" height="90"/><rect x="184" y="0" width="8" height="90"/><rect x="196" y="0" width="8" height="90"/><rect x="210" y="0" width="2" height="90"/><rect x="214" y="0" width="2" height="90"/><rect x="218" y="0" width="2" height="90"/><rect x="228" y="0" width="2" height="90"/><rect x="234" y="0" width="4" height="90"/><rect x="240" y="0" width="4" height="90"/><rect x="250" y="0" width="2" height="90"/><rect x="256" y="0" width="2" height="90"/><rect x="262" y="0" width="2" height="90"/><rect x="268" y="0" width="4" height="90"/><rect x="276" y="0" width="2" height="90"/><rect x="284" y="0" width="4" height="90"/><rect x="294" y="0" width="6" height="90"/><rect x="302" y="0" width="2" height="90"/><rect x="306" y="0" width="4" height="90"/></g></svg></div><pre>{
+  &quot;barcode_id&quot;: 1,
+  &quot;status&quot;: &quot;ISSUED&quot;,
+  &quot;expires_at&quot;: &quot;2026-11-30T00:17:56.979914Z&quot;
+}</pre></section><section><h3>7. 세븐일레븐 POS 결제 승인 12,000원 <span class="ok">201</span></h3><div class="req">POST /v1/pos/payments</div><p>HMAC 서명 + Nonce 로 인증</p><pre>{
+  &quot;payment_no&quot;: &quot;P261130001457B19314&quot;,
+  &quot;merchant_order_no&quot;: &quot;ORD-f22835&quot;,
+  &quot;amount&quot;: 12000,
+  &quot;canceled_amount&quot;: 0,
+  &quot;status&quot;: &quot;APPROVED&quot;,
+  &quot;approved_at&quot;: &quot;2026-11-30T00:14:57.001927Z&quot;
+}</pre></section><section><h3>8. 같은 요청 재전송 → 200 기존 결과(이중결제 없음) <span class="ok">200</span></h3><div class="req">POST /v1/pos/payments</div><pre>{
+  &quot;payment_no&quot;: &quot;P261130001457B19314&quot;,
+  &quot;merchant_order_no&quot;: &quot;ORD-f22835&quot;,
+  &quot;amount&quot;: 12000,
+  &quot;canceled_amount&quot;: 0,
+  &quot;status&quot;: &quot;APPROVED&quot;,
+  &quot;approved_at&quot;: &quot;2026-11-30T00:14:57.001927Z&quot;
+}</pre></section><section><h3>9. 사용된 바코드로 다른 주문 → 거부 <span class="ng">422</span></h3><div class="req">POST /v1/pos/payments</div><pre>{
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;BARCODE_EXPIRED_OR_USED&quot;,
+    &quot;message&quot;: &quot;만료되었거나 이미 사용된 바코드입니다&quot;
+  }
+}</pre></section><section><h3>10. 서명 위조 요청 → 401 <span class="ng">401</span></h3><div class="req">POST /v1/pos/payments</div><pre>{
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;POS_AUTH_FAILED&quot;,
+    &quot;message&quot;: &quot;인증에 실패했습니다&quot;
+  }
+}</pre></section><section><h3>11. 부분취소 5,000원 <span class="ok">201</span></h3><div class="req">POST /v1/pos/payments/P261130001457B19314/cancel</div><pre>{
+  &quot;cancel_no&quot;: &quot;C261130001457699975&quot;,
+  &quot;canceled&quot;: 5000,
+  &quot;payment&quot;: {
+    &quot;payment_no&quot;: &quot;P261130001457B19314&quot;,
+    &quot;merchant_order_no&quot;: &quot;ORD-f22835&quot;,
+    &quot;amount&quot;: 12000,
+    &quot;canceled_amount&quot;: 5000,
+    &quot;status&quot;: &quot;PARTIAL_CANCELED&quot;,
+    &quot;approved_at&quot;: &quot;2026-11-30T00:14:57.001927Z&quot;
+  }
+}</pre></section><section><h3>12. 취소 한도 초과(8,000) → 422 <span class="ng">422</span></h3><div class="req">POST /v1/pos/payments/P261130001457B19314/cancel</div><pre>{
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;CANCEL_AMOUNT_EXCEEDED&quot;,
+    &quot;message&quot;: &quot;취소 가능 금액을 초과했습니다&quot;
+  }
+}</pre></section><section><h3>13. 최종 잔액 (50,000-12,000+5,000 = 43,000) <span class="ok">200</span></h3><div class="req">GET /v1/me/wallet</div><pre>{
+  &quot;wallet_id&quot;: 1,
+  &quot;balance&quot;: 43000,
+  &quot;status&quot;: &quot;ACTIVE&quot;,
+  &quot;kyc_verified&quot;: true
+}</pre></section><section><h3>14. 거래내역 <span class="ok">200</span></h3><div class="req">GET /v1/me/transactions</div><pre>[
+  {
+    &quot;id&quot;: 3,
+    &quot;type&quot;: &quot;REFUND&quot;,
+    &quot;amount&quot;: 5000,
+    &quot;balance_after&quot;: 43000,
+    &quot;ref_no&quot;: &quot;C261130001457699975&quot;,
+    &quot;description&quot;: &quot;결제취소 P261130001457B19314&quot;,
+    &quot;created_at&quot;: &quot;2026-11-30T00:14:57.034516Z&quot;
+  },
+  {
+    &quot;id&quot;: 2,
+    &quot;type&quot;: &quot;PAY&quot;,
+    &quot;amount&quot;: 12000,
+    &quot;balance_after&quot;: 38000,
+    &quot;ref_no&quot;: &quot;P261130001457B19314&quot;,
+    &quot;description&quot;: &quot;세븐일레븐 세븐일레븐 본점&quot;,
+    &quot;created_at&quot;: &quot;2026-11-30T00:14:57.007948Z&quot;
+  },
+  {
+    &quot;id&quot;: 1,
+    &quot;type&quot;: &quot;CHARGE&quot;,
+    &quot;amount&quot;: 50000,
+    &quot;balance_after&quot;: 50000,
+    &quot;ref_no&quot;: &quot;BANK-f22835&quot;,
+    &quot;description&quot;: &quot;충전(BANK)&quot;,
+    &quot;created_at&quot;: &quot;2026-11-30T00:14:56.909275Z&quot;
+  }
+]</pre></section>
