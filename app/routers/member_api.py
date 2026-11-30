@@ -1,0 +1,101 @@
+"""
+[routers/member_api.py] 모바일 앱(회원)용 API
+=========================================================
+라우터(Router)의 역할: HTTP 요청을 받아 '입력 검증 → 서비스 호출 → 응답 변환'만 한다.
+업무 규칙(잔액 계산, 한도 등)은 services/ 에 있고, 여기에는 넣지 않는다(역할 분리).
+
+엔드포인트
+  POST /v1/auth/signup          회원가입
+  POST /v1/auth/login           로그인(토큰 발급)
+  GET  /v1/me/wallet            내 잔액
+  GET  /v1/me/transactions      내 거래내역(커서 페이징)
+  POST /v1/me/barcodes          결제 바코드 발급 (PIN 필요)
+  GET  /v1/me/barcodes/{id}     바코드 상태 조회 (앱이 주기적으로 호출해 결제 완료 감지)
+"""
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..barcode import render_svg
+from ..db import get_db, utcnow
+from ..deps import current_member
+from ..errors import err
+from ..models import Barcode, Member, Wallet, WalletTransaction
+from ..services import members as svc
+
+router = APIRouter(prefix="/v1")  # 이 파일의 모든 경로 앞에 /v1 이 붙는다
+
+
+# ---- 요청 본문 형식 (Pydantic) ------------------------------------------------
+# 형식이 맞지 않으면 FastAPI 가 서비스 호출 전에 자동으로 422 응답을 낸다.
+class SignupIn(BaseModel):
+    login_id: str
+    password: str = Field(min_length=10, max_length=128)
+    name: str = Field(min_length=1, max_length=50)
+    phone: str
+    pin: str
+
+
+class LoginIn(BaseModel):
+    login_id: str
+    password: str
+
+
+class PinIn(BaseModel):
+    pin: str
+
+
+@router.post("/auth/signup", status_code=201)
+def signup(body: SignupIn, db: Session = Depends(get_db)):
+    """회원가입. 성공하면 회원ID와 지갑ID를 돌려준다."""
+    m = svc.signup(db, **body.model_dump())  # body 의 필드를 그대로 인자로 펼쳐 전달
+    return {"member_id": m.id, "wallet_id": m.wallet.id}
+
+
+@router.post("/auth/login")
+def login(body: LoginIn, db: Session = Depends(get_db)):
+    """로그인. 이후 모든 /me API 호출에 'Authorization: Bearer <access_token>' 헤더로 사용."""
+    return {"access_token": svc.login(db, body.login_id, body.password), "token_type": "Bearer"}
+
+
+@router.get("/me/wallet")
+def my_wallet(m: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """내 잔액 조회. current_member 의존성이 토큰을 검증해 로그인한 회원(m)을 넘겨준다."""
+    w = db.scalar(select(Wallet).where(Wallet.member_id == m.id))
+    return {"wallet_id": w.id, "balance": w.balance, "status": w.status, "kyc_verified": m.kyc_verified}
+
+
+@router.get("/me/transactions")
+def my_transactions(limit: int = Query(30, ge=1, le=100), before_id: int | None = None,
+                    m: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """내 거래내역(최신순). 커서 페이징: 다음 페이지는 마지막 id 를 before_id 로 넘기면 그보다 오래된 것을 준다.
+    (offset 방식보다 데이터가 계속 쌓여도 중복/누락이 없고 빠르다)"""
+    w = db.scalar(select(Wallet).where(Wallet.member_id == m.id))
+    q = select(WalletTransaction).where(WalletTransaction.wallet_id == w.id)  # 반드시 '내 지갑'만
+    if before_id:
+        q = q.where(WalletTransaction.id < before_id)
+    rows = db.scalars(q.order_by(WalletTransaction.id.desc()).limit(limit)).all()
+    return [{"id": r.id, "type": r.type, "amount": r.amount, "balance_after": r.balance_after,
+             "ref_no": r.ref_no, "description": r.description, "created_at": r.created_at.isoformat() + "Z"}
+            for r in rows]  # 끝의 "Z" = UTC 표시
+
+
+@router.post("/me/barcodes", status_code=201)
+def issue_barcode(body: PinIn, m: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """앱의 결제 바코드 화면: PIN 확인 후 3분짜리 1회용 바코드 발급.
+    응답의 barcode(원문 숫자)는 지금 한 번만 볼 수 있고, svg 는 화면에 그릴 바코드 이미지다."""
+    b, value = svc.issue_barcode(db, m, body.pin)
+    return {"barcode_id": b.id, "barcode": value, "expires_at": b.expires_at.isoformat() + "Z",
+            "svg": render_svg(value)}
+
+
+@router.get("/me/barcodes/{barcode_id}")
+def barcode_status(barcode_id: int, m: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """바코드 상태 조회. 앱이 2~3초마다 호출해 status 가 USED 로 바뀌면 '결제 완료' 화면을 띄운다.
+    ISSUED 인데 만료시각이 지났다면 EXPIRED 로 보여준다(DB 값은 그대로 두고 계산만)."""
+    b = db.get(Barcode, barcode_id)
+    if not b or b.member_id != m.id:  # 남의 바코드는 '없음'으로 응답 (존재 여부도 노출하지 않음)
+        raise err("NOT_FOUND", "바코드를 찾을 수 없습니다", 404)
+    status = "EXPIRED" if b.status == "ISSUED" and b.expires_at <= utcnow() else b.status
+    return {"barcode_id": b.id, "status": status, "expires_at": b.expires_at.isoformat() + "Z"}
