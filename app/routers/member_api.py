@@ -13,6 +13,9 @@
   GET  /v1/me/barcodes/{id}     바코드 상태 조회 (앱이 주기적으로 호출해 결제 완료 감지)
   POST /v1/me/withdrawals       출금 신청 (PIN·본인인증 필요, 멱등)
   GET  /v1/me/withdrawals       내 출금 내역
+  POST /v1/me/charges           충전 주문 생성 (PG 결제창에 넘길 orderId·금액 발급)
+  POST /v1/me/charges/confirm   PG 결제 승인 (결제창 인증 후 서버가 금액 대조 → PG 승인 → 지갑 반영)
+  GET  /v1/me/charges           내 충전 내역
 """
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -24,7 +27,8 @@ from ..barcode import render_svg
 from ..db import get_db, utcnow
 from ..deps import current_member
 from ..errors import err
-from ..models import Barcode, Member, Wallet, WalletTransaction, Withdrawal
+from ..models import Barcode, ChargeOrder, Member, Wallet, WalletTransaction, Withdrawal
+from ..services import charges as charge_svc
 from ..services import members as svc
 from ..services import withdrawals as wd_svc
 
@@ -44,6 +48,16 @@ class SignupIn(BaseModel):
 class LoginIn(BaseModel):
     login_id: str
     password: str
+
+
+class ChargeIn(BaseModel):
+    amount: int = Field(gt=0)
+
+
+class ChargeConfirmIn(BaseModel):
+    payment_key: str = Field(min_length=1, max_length=200)   # PG 결제창 성공 후 받은 paymentKey
+    order_id: str = Field(min_length=6, max_length=64)
+    amount: int = Field(gt=0)                                  # 결제창이 알려준 금액(서버가 주문 금액과 대조)
 
 
 class PinIn(BaseModel):
@@ -145,3 +159,37 @@ def my_withdrawals(limit: int = Query(30, ge=1, le=100), m: Member = Depends(cur
     rows = db.scalars(select(Withdrawal).where(Withdrawal.member_id == m.id)
                       .order_by(Withdrawal.id.desc()).limit(limit)).all()
     return [_wd(w) for w in rows]
+
+
+def _charge(o: ChargeOrder):
+    return {"order_id": o.order_id, "amount": o.amount, "status": o.status, "method": o.method,
+            "receipt_url": o.receipt_url, "fail_reason": o.fail_reason,
+            "created_at": o.created_at.isoformat() + "Z",
+            "approved_at": o.approved_at.isoformat() + "Z" if o.approved_at else None}
+
+
+@router.post("/me/charges", status_code=201)
+def create_charge(body: ChargeIn, m: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """충전 주문 생성. 앱은 응답의 client_key/customer_key/order_id/amount 로 PG 결제창(SDK)을 연다.
+    금액은 이 시점에 서버가 확정하며, 이후 승인 단계에서 PG 가 알려주는 금액과 반드시 대조한다."""
+    ratelimit.hit(f"charge:{m.id}", config.RATE_CHARGE_PER_HOUR, 3600)
+    o = charge_svc.create_order(db, m, body.amount)
+    return {"order_id": o.order_id, "amount": o.amount, "order_name": "MobilPay 충전", "pg": config.PG_PROVIDER,
+            "client_key": config.TOSS_CLIENT_KEY, "customer_key": charge_svc.customer_key(m.id)}
+
+
+@router.post("/me/charges/confirm")
+def confirm_charge(body: ChargeConfirmIn, m: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """결제 승인. 같은 주문을 다시 호출해도 한 번만 충전된다. status=DONE 이면 잔액에 반영 완료.
+    502 PG_UNCERTAIN 이면 승인 여부를 확인 중이라는 뜻(웹훅/조회로 곧 확정되니 GET /v1/me/charges 로 확인)."""
+    ratelimit.hit(f"charge-confirm:{m.id}", config.RATE_CHARGE_PER_HOUR, 3600)
+    return _charge(charge_svc.confirm(db, m, body.payment_key, body.order_id, body.amount))
+
+
+@router.get("/me/charges")
+def my_charges(limit: int = Query(30, ge=1, le=100), m: Member = Depends(current_member),
+               db: Session = Depends(get_db)):
+    """내 충전 내역(최신순)."""
+    rows = db.scalars(select(ChargeOrder).where(ChargeOrder.member_id == m.id)
+                      .order_by(ChargeOrder.id.desc()).limit(limit)).all()
+    return [_charge(o) for o in rows]

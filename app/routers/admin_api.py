@@ -7,7 +7,7 @@
 기능 묶음
   가맹점 관리 : 가맹점(본사) / 점포 / 단말 등록, 단말 키 교체, 가맹점 상태 변경
   회원 관리   : 본인인증(KYC) 반영
-  자금        : 입금 확정(충전)
+  자금        : 수기 입금 확정(개발용·운영 기본 차단), PG 충전 조회/환불
   정산        : 일 정산 실행 / 조회 / 지급완료 처리
 """
 from datetime import date
@@ -18,12 +18,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import maintenance
+from .. import config, maintenance
 from ..db import get_db
 from ..deps import require_admin
 from ..errors import err
-from ..models import AuditLog, Member, Merchant, Settlement, Store, Terminal, Withdrawal
+from ..models import AuditLog, ChargeOrder, Member, Merchant, Settlement, Store, Terminal, Withdrawal
 from ..security import terminal_secret
+from ..services import charges as charge_svc
 from ..services import settlement as settle_svc
 from ..services import wallet as wallet_svc
 from ..services import withdrawals as wd_svc
@@ -151,12 +152,47 @@ def set_kyc(member_id: int, actor: str = Depends(require_admin), db: Session = D
 @router.post("/deposits")
 def deposit(b: DepositIn, response: Response, actor: str = Depends(require_admin),
             db: Session = Depends(get_db)):
-    """입금 확정(충전). 은행 가상계좌/PG 입금통지를 받은 뒤 호출한다. ref_no 로 멱등."""
+    """수기 입금 확정(충전). 은행 입금 확인 후 운영자가 호출, ref_no 로 멱등.
+    실제 입금 근거 없이 잔액이 생기는 경로라 운영(production)에서는 기본 차단(ALLOW_MANUAL_DEPOSIT=true 로만 허용).
+    카드 충전은 PG 연동(/v1/me/charges)을 쓴다."""
+    if not config.ALLOW_MANUAL_DEPOSIT:
+        raise err("MANUAL_DEPOSIT_DISABLED", "수기 입금 확정은 이 환경에서 비활성화되어 있습니다", 403)
     tx, created = wallet_svc.deposit(db, b.wallet_id, b.amount, b.ref_no, b.source)
     audit(db, actor, "DEPOSIT", str(b.wallet_id), f"{b.ref_no} {b.amount}")
     db.commit()
     response.status_code = 201 if created else 200
     return {"tx_id": tx.id, "balance_after": tx.balance_after, "created": created}
+
+
+# ---- PG 충전 -------------------------------------------------------------------
+def _charge(o: ChargeOrder):
+    return {"id": o.id, "order_id": o.order_id, "member_id": o.member_id, "amount": o.amount, "status": o.status,
+            "method": o.method, "payment_key": o.payment_key, "fail_reason": o.fail_reason,
+            "created_at": o.created_at.isoformat() + "Z",
+            "approved_at": o.approved_at.isoformat() + "Z" if o.approved_at else None,
+            "canceled_at": o.canceled_at.isoformat() + "Z" if o.canceled_at else None}
+
+
+@router.get("/charges")
+def list_charges(status: str | None = Query(None, pattern="^(READY|DONE|FAILED|CANCELING|CANCELED|NEEDS_REFUND|REVIEW)$"),
+                 db: Session = Depends(get_db)):
+    """PG 충전 주문 목록(최신 200건). NEEDS_REFUND/REVIEW 는 운영자가 처리해야 하는 건."""
+    q = select(ChargeOrder).order_by(ChargeOrder.id.desc()).limit(200)
+    if status:
+        q = q.where(ChargeOrder.status == status)
+    return [_charge(o) for o in db.scalars(q)]
+
+
+@router.post("/charges/{order_id}/cancel")
+def cancel_charge(order_id: str, b: RejectIn, actor: str = Depends(require_admin), db: Session = Depends(get_db)):
+    """충전 환불(전액): 회원 잔액 차감 → PG 카드 취소. 충전금을 이미 써서 잔액이 모자라면 422.
+    502 PG_UNCERTAIN 이면 같은 요청을 다시 보내면 이어서 처리한다(멱등)."""
+    try:
+        o = charge_svc.cancel_charge(db, order_id, b.reason)
+    finally:
+        audit(db, actor, "CHARGE_CANCEL", order_id, b.reason)
+        db.commit()
+    return _charge(o)
 
 
 # ---- 정산 ----------------------------------------------------------------------
@@ -206,6 +242,17 @@ def list_withdrawals(status: str | None = Query(None, pattern="^(REQUESTED|COMPL
     if status:
         q = q.where(Withdrawal.status == status)
     return [_wd(w) for w in db.scalars(q)]
+
+
+@router.get("/withdrawals/{withdrawal_id}/account")
+def withdrawal_account(withdrawal_id: int, actor: str = Depends(require_admin), db: Session = Depends(get_db)):
+    """송금 처리용 실계좌번호 조회(처리 대기 건만). 열람할 때마다 감사로그가 남는다.
+    이 값으로 은행 송금(펌뱅킹/인터넷뱅킹)을 마친 뒤 /complete 를 호출한다."""
+    w, account_no, holder = wd_svc.reveal_account(db, withdrawal_id)
+    audit(db, actor, "WITHDRAW_ACCOUNT_VIEW", w.withdrawal_no)
+    db.commit()
+    return {"withdrawal_no": w.withdrawal_no, "amount": w.amount, "bank_code": w.bank_code,
+            "account_no": account_no, "holder_name_hint": holder}
 
 
 @router.post("/withdrawals/{withdrawal_id}/complete")

@@ -22,7 +22,7 @@ from .db import engine
 from .errors import ApiError
 from .models import Base
 from .observability import ObservabilityMiddleware, event, setup_logging
-from .routers import admin_api, member_api, pos_api
+from .routers import admin_api, member_api, pg_api, pos_api
 
 setup_logging()
 
@@ -91,7 +91,20 @@ def console():
         "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"})
 
 
+CHECKOUT = Path(__file__).parent / "static" / "checkout.html"
+
+
+@app.get("/checkout", include_in_schema=False)
+def checkout():
+    """충전 결제 페이지(앱 WebView/브라우저용). 토스 결제창 SDK 만 외부 스크립트로 허용한다."""
+    return FileResponse(CHECKOUT, media_type="text/html", headers={
+        "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline' https://js.tosspayments.com; "
+                                   "frame-src https://*.tosspayments.com; connect-src 'self' https://*.tosspayments.com; "
+                                   "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:"})
+
+
 # 라우터 연결: 각 파일의 엔드포인트가 앱에 등록된다.
 app.include_router(member_api.router)  # 앱(회원)
 app.include_router(pos_api.router)     # POS 단말
 app.include_router(admin_api.router)   # 운영자
+app.include_router(pg_api.router)      # PG 웹훅

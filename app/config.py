@@ -73,6 +73,25 @@ DAILY_PAY_LIMIT = 1_000_000          # 1일 결제 한도(취소분은 제외하
 WITHDRAW_MIN = _int("WITHDRAW_MIN", 1_000)                      # 1회 최소 출금액
 WITHDRAW_DAILY_LIMIT = _int("WITHDRAW_DAILY_LIMIT", 1_000_000)  # 1일 출금 한도(거절 건 제외)
 
+# ---- 실결제(PG) 연동 ---------------------------------------------------------
+# 지갑 충전은 PG(결제대행사) 승인으로 이뤄진다. 현재 지원: toss(토스페이먼츠 결제 승인 API v1).
+#   PG_PROVIDER=toss  TOSS_CLIENT_KEY=live_ck_...  TOSS_SECRET_KEY=live_sk_...
+# 테스트 키(test_ck_/test_sk_)로는 실제 돈이 움직이지 않고, 라이브 키로는 실제 카드가 승인된다.
+PG_PROVIDER = os.getenv("PG_PROVIDER", "none").strip().lower()    # none | toss
+TOSS_CLIENT_KEY = os.getenv("TOSS_CLIENT_KEY", "")                # 브라우저/앱 SDK 용 공개 키
+TOSS_SECRET_KEY = os.getenv("TOSS_SECRET_KEY", "")                # 서버 전용 비밀 키(승인·취소·조회)
+TOSS_API_BASE = os.getenv("TOSS_API_BASE", "https://api.tosspayments.com")
+TOSS_WEBHOOK_TOKEN = os.getenv("TOSS_WEBHOOK_TOKEN", "")          # 웹훅 URL 의 ?token= 값(선택, 심층 방어)
+PG_TIMEOUT_SEC = _int("PG_TIMEOUT_SEC", 10)
+if PG_PROVIDER not in ("none", "toss"):
+    raise RuntimeError("PG_PROVIDER 는 none 또는 toss 여야 합니다")
+if PG_PROVIDER == "toss" and ENV == "production" and not (TOSS_SECRET_KEY and TOSS_CLIENT_KEY):
+    raise RuntimeError("TOSS_CLIENT_KEY / TOSS_SECRET_KEY 환경변수가 필요합니다 (production)")
+CHARGE_MIN = _int("CHARGE_MIN", 1_000)                            # 1회 최소 충전액
+CHARGE_MAX = _int("CHARGE_MAX", 500_000)                          # 1회 최대 충전액
+# 운영자의 수기 입금 확정(/v1/admin/deposits): 운영에서는 기본 차단(실제 입금 근거 없이 잔액이 생기는 경로)
+ALLOW_MANUAL_DEPOSIT = _bool("ALLOW_MANUAL_DEPOSIT", ENV != "production")
+
 # ---- 운영 ------------------------------------------------------------------
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 LOG_JSON = _bool("LOG_JSON", True)                              # 운영 로그는 한 줄 JSON(수집 도구 친화)
@@ -87,3 +106,4 @@ RATE_LOGIN_IP_PER_MIN = _int("RATE_LOGIN_IP_PER_MIN", 60)       # 같은 IP, 분
 RATE_SIGNUP_PER_HOUR = _int("RATE_SIGNUP_PER_HOUR", 20)         # 같은 IP, 시간당
 RATE_BARCODE_PER_MIN = _int("RATE_BARCODE_PER_MIN", 30)         # 같은 회원, 분당
 RATE_WITHDRAW_PER_HOUR = _int("RATE_WITHDRAW_PER_HOUR", 10)     # 같은 회원, 시간당
+RATE_CHARGE_PER_HOUR = _int("RATE_CHARGE_PER_HOUR", 30)         # 같은 회원, 시간당(주문 생성·승인 각각)

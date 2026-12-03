@@ -14,7 +14,8 @@
   - 신청 때 바로 차감하므로 '출금 신청 후 같은 돈으로 결제'하는 이중 사용이 불가능하다.
   - 상태 전이는 조건부 UPDATE(`WHERE status='REQUESTED'`) 한 문장 → 운영자 둘이 동시에 완료/거절을 눌러도 한쪽만 성공.
   - 앱이 만든 client_request_id 로 멱등: 응답을 못 받고 재전송해도 이중 출금되지 않는다.
-  - 실계좌번호는 저장하지 않는다(끝 4자리만 마스킹 저장). 실서비스에서는 펌뱅킹 계좌 토큰을 쓴다.
+  - 실계좌번호는 송금 처리에 꼭 필요하므로 '암호화'해 저장하고(MASTER_KEY 파생키), 완료/거절되는 즉시 삭제한다.
+    평소 화면·API 에는 끝 4자리 마스킹만 나가며, 운영자가 원문을 볼 때는 감사로그가 남는다.
   - 본인인증(KYC) 완료 회원만 출금 가능. 1회 최소/1일 한도 적용(거절 건은 한도에서 제외).
 """
 import re
@@ -29,6 +30,7 @@ from .. import config
 from ..db import kst_day_window, utcnow
 from ..errors import err
 from ..models import Member, Wallet, WalletTransaction, Withdrawal
+from ..security import decrypt_text, encrypt_text
 from . import ledger, members
 
 
@@ -91,7 +93,8 @@ def request_withdrawal(db: Session, member: Member, pin: str, amount: int, bank_
         bal = db.scalar(select(Wallet.balance).where(Wallet.id == wallet.id))
 
         w = Withdrawal(withdrawal_no=_no(), member_id=member.id, wallet_id=wallet.id, amount=amount,
-                       bank_code=bank_code, account_masked=masked, client_request_id=client_request_id)
+                       bank_code=bank_code, account_masked=masked, client_request_id=client_request_id,
+                       account_enc=encrypt_text(account_no))
         db.add(w)
         db.add(WalletTransaction(wallet_id=wallet.id, type="WITHDRAW", amount=amount, balance_after=bal,
                                  ref_no=w.withdrawal_no, description=f"출금신청 {bank_code} {masked}"))
@@ -122,7 +125,8 @@ def _transition(db: Session, wd_id: int, to_status: str, reason: str = "") -> Wi
         raise err("INVALID_STATE", f"이미 {w.status} 처리된 출금입니다", 409)
     try:
         r = db.execute(update(Withdrawal).where(Withdrawal.id == wd_id, Withdrawal.status == "REQUESTED")
-                       .values(status=to_status, reject_reason=reason[:100], processed_at=utcnow()))
+                       .values(status=to_status, reject_reason=reason[:100], processed_at=utcnow(),
+                                account_enc=""))  # 처리 끝났으니 실계좌번호 삭제
         if r.rowcount != 1:  # 동시에 다른 운영자가 먼저 처리함
             db.rollback()
             db.expire_all()
@@ -154,3 +158,14 @@ def complete(db: Session, wd_id: int) -> Withdrawal:
 def reject(db: Session, wd_id: int, reason: str) -> Withdrawal:
     """송금 불가 → 거절하고 잔액 환원."""
     return _transition(db, wd_id, "REJECTED", reason or "운영자 거절")
+
+
+def reveal_account(db: Session, wd_id: int) -> tuple[Withdrawal, str, str]:
+    """송금 처리용 계좌 원문 조회(처리 대기 건만). 반환 = (출금, 계좌번호, 예금주 확인용 회원 실명).
+    호출하는 쪽(관리자 API)이 반드시 감사로그를 남긴다."""
+    w = db.get(Withdrawal, wd_id)
+    if not w:
+        raise err("WITHDRAWAL_NOT_FOUND", "출금 내역이 없습니다", 404)
+    if w.status != "REQUESTED" or not w.account_enc:
+        raise err("INVALID_STATE", "처리 대기 중인 출금만 계좌를 조회할 수 있습니다", 409)
+    return w, decrypt_text(w.account_enc), db.get(Member, w.member_id).name

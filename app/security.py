@@ -21,6 +21,8 @@ import json
 import secrets
 import time
 
+from cryptography.fernet import Fernet, InvalidToken
+
 from . import config
 from .errors import err
 
@@ -133,3 +135,23 @@ def sign_request(secret: str, ts: str, nonce: str, method: str, path: str, body:
     """
     msg = f"{ts}.{nonce}.{method.upper()}.{path}.{hashlib.sha256(body).hexdigest()}"
     return hmac.new(secret.encode(), msg.encode(), hashlib.sha256).hexdigest()
+
+
+# =============================================================================
+# 6) 민감정보 암호화 (출금 실계좌번호)
+# =============================================================================
+def _fernet() -> Fernet:
+    """MASTER_KEY 에서 계좌 암호화 전용 키를 파생한다(Fernet = AES + HMAC 인증 암호화, 변조 시 복호화 실패)."""
+    k = hmac.new(config.MASTER_KEY.encode(), b"account-encryption", hashlib.sha256).digest()
+    return Fernet(base64.urlsafe_b64encode(k))
+
+
+def encrypt_text(plain: str) -> str:
+    return _fernet().encrypt(plain.encode()).decode()
+
+
+def decrypt_text(token: str) -> str:
+    try:
+        return _fernet().decrypt(token.encode()).decode()
+    except InvalidToken:
+        raise err("DECRYPT_FAILED", "저장된 값을 복호화할 수 없습니다", 500)

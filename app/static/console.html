@@ -126,10 +126,28 @@ const VIEWS = {
         { t: "금액", num: 1, f: (r) => won(r.amount) }, { t: "은행", f: (r) => r.bank_code }, { t: "계좌", f: (r) => r.account },
         { t: "신청", f: (r) => kst(r.requested_at) }, { t: "상태", f: (r) => tag(r.status) }, { t: "사유", f: (r) => r.reject_reason },
         { t: "처리", f: (r) => r.status !== "REQUESTED" ? "" : [
+          h("button", { class: "act", onclick: () => act(async () => { const a = await api("GET", `/v1/admin/withdrawals/${r.id}/account`);
+            prompt("송금 대상 (열람 기록이 남았습니다). 예금주 확인: " + a.holder_name_hint + " / 은행 " + a.bank_code, a.account_no); }, "계좌를 조회했습니다") }, "계좌 보기"),
           h("button", { class: "act", onclick: () => { if (confirm(r.withdrawal_no + " 송금 완료 처리할까요?"))
             act(() => api("POST", `/v1/admin/withdrawals/${r.id}/complete`), "완료 처리했습니다"); } }, "송금완료"),
           h("button", { class: "act", onclick: () => { const reason = prompt("거절 사유(회원 잔액이 환원됩니다)", "계좌 오류");
             if (reason !== null) act(() => api("POST", `/v1/admin/withdrawals/${r.id}/reject`, { reason }), "거절하고 환원했습니다"); } }, "거절")] },
+      ], rows));
+  },
+  async charges() {
+    const sel = h("select", {}, ["", "READY", "DONE", "FAILED", "CANCELING", "CANCELED", "NEEDS_REFUND", "REVIEW"].map((s) => h("option", { value: s }, s || "전체")));
+    sel.value = VIEWS._chFilter || "";
+    sel.addEventListener("change", () => { VIEWS._chFilter = sel.value; render(); });
+    const rows = await api("GET", "/v1/admin/charges" + (sel.value ? "?status=" + sel.value : ""));
+    return h("div", {}, h("div", { class: "row" }, h("label", {}, "상태 "), sel,
+        h("span", { style: "color:var(--mute)" }, "NEEDS_REFUND·REVIEW 는 운영자 확인이 필요한 건입니다")),
+      table([
+        { t: "ID", f: (r) => r.id }, { t: "주문번호", f: (r) => r.order_id }, { t: "회원", f: (r) => r.member_id },
+        { t: "금액", num: 1, f: (r) => won(r.amount) }, { t: "수단", f: (r) => r.method }, { t: "주문", f: (r) => kst(r.created_at) },
+        { t: "상태", f: (r) => tag(r.status) }, { t: "비고", f: (r) => r.fail_reason },
+        { t: "처리", f: (r) => ["DONE", "CANCELING", "NEEDS_REFUND"].includes(r.status) ? h("button", { class: "act", onclick: () => {
+            const reason = prompt("환불 사유(회원 잔액에서 차감되고 카드 결제가 취소됩니다)", "고객 요청");
+            if (reason !== null) act(() => api("POST", `/v1/admin/charges/${r.order_id}/cancel`, { reason }), "환불 처리했습니다"); } }, "환불") : "" },
       ], rows));
   },
   async audit() {
@@ -140,7 +158,7 @@ const VIEWS = {
     ], rows);
   },
 };
-const NAMES = { settlements: "정산", withdrawals: "출금 처리", merchants: "가맹점", audit: "감사로그" };
+const NAMES = { settlements: "정산", withdrawals: "출금 처리", charges: "충전·환불", merchants: "가맹점", audit: "감사로그" };
 
 async function render() {
   $("tabs").replaceChildren(...Object.keys(NAMES).map((k) =>

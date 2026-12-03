@@ -86,7 +86,7 @@ class WalletTransaction(Base):
     __doc__ = "지갑 거래내역(회원 노출용 원장)"
     id: Mapped[int] = pk()
     wallet_id: Mapped[int] = mapped_column(ForeignKey("wallets.id"), index=True, comment="지갑 FK")
-    type: Mapped[str] = mapped_column(String(10), comment="유형: CHARGE/PAY/REFUND/WITHDRAW/WD_REFUND")
+    type: Mapped[str] = mapped_column(String(10), comment="유형: CHARGE/PAY/REFUND/WITHDRAW/WD_REFUND/CHG_REFUND/CHG_REVERT")
     amount: Mapped[int] = mapped_column(BigInteger, comment="거래금액(원, 항상 양수)")
     balance_after: Mapped[int] = mapped_column(BigInteger, comment="거래 후 잔액")
     ref_no: Mapped[str] = mapped_column(String(64), comment="참조번호(입금참조/결제번호/취소번호)")
@@ -252,8 +252,30 @@ class Withdrawal(Base):
     reject_reason: Mapped[str] = mapped_column(String(100), default="", comment="거절 사유")
     requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True, comment="신청일시(UTC)")
     processed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, comment="처리(완료/거절)일시")
+    account_enc: Mapped[str] = mapped_column(String(300), default="",
+                                             comment="암호화된 실계좌번호(송금 처리용, 완료/거절되면 즉시 삭제)")
     __table_args__ = (UniqueConstraint("wallet_id", "client_request_id", name="uq_withdrawal_idem"),
                       CheckConstraint("amount > 0", name="ck_withdrawal_amount_pos"))
+
+
+class ChargeOrder(Base):
+    __tablename__ = "charge_orders"
+    __doc__ = "PG 충전 주문. 주문 생성 → PG 결제창 → 서버 승인(금액 대조) → 지갑 반영"
+    id: Mapped[int] = pk()
+    order_id: Mapped[str] = mapped_column(String(64), unique=True, comment="주문번호(PG orderId, 서버 발급)")
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True, comment="회원 FK")
+    wallet_id: Mapped[int] = mapped_column(ForeignKey("wallets.id"), index=True, comment="지갑 FK")
+    amount: Mapped[int] = mapped_column(BigInteger, comment="충전금액(원, 서버가 정한 값 - 승인 때 PG 금액과 대조)")
+    status: Mapped[str] = mapped_column(String(14), default="READY", index=True,
+                                        comment="상태: READY/DONE/FAILED/CANCELING/CANCELED/NEEDS_REFUND/REVIEW")
+    payment_key: Mapped[str | None] = mapped_column(String(200), unique=True, nullable=True, comment="PG 결제키")
+    method: Mapped[str] = mapped_column(String(30), default="", comment="결제수단(카드/간편결제 등)")
+    receipt_url: Mapped[str] = mapped_column(String(300), default="", comment="매출전표 URL")
+    fail_reason: Mapped[str] = mapped_column(String(200), default="", comment="실패/보류 사유")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True, comment="주문일시(UTC)")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, comment="PG 승인일시(UTC)")
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, comment="환불일시(UTC)")
+    __table_args__ = (CheckConstraint("amount > 0", name="ck_charge_amount_pos"),)
 
 
 # -----------------------------------------------------------------------------
