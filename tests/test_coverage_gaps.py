@@ -272,3 +272,12 @@ def test_partial_cancel_fee_rounding_drift(client):
     assert _ledger_balanced()              # 어떤 경우에도 장부는 맞아야 한다
     print("fees per settlement:", fees, "total:", sum(fees))
     assert sum(fees) == 0, f"전액 취소됐는데 수수료 {sum(fees)}원이 남음: {fees}"
+
+
+def test_database_backend_matches_url():
+    """DATABASE_URL 이 PostgreSQL 이면 실제로 PostgreSQL 위에서 돌고 있는지 확인(CI 에서 SQLite 로 조용히 대체되는 사고 방지)."""
+    import os
+    from app.db import engine
+    url = os.environ["DATABASE_URL"]
+    expected = "postgresql" if url.startswith("postgres") else "sqlite"
+    assert engine.dialect.name == expected

@@ -1,7 +1,8 @@
 """
 [tests/conftest.py] 테스트 공통 준비물 (pytest 가 테스트 실행 전에 자동으로 읽는 파일)
 =========================================================
-- 임시 폴더에 테스트 전용 SQLite DB 를 만들어 '진짜 DB 파일'을 건드리지 않는다.
+- 기본값: 임시 폴더에 테스트 전용 SQLite DB 를 만들어 '진짜 DB 파일'을 건드리지 않는다.
+  (DATABASE_URL 환경변수를 주면 PostgreSQL 등 다른 DB 로도 같은 테스트를 돌릴 수 있다)
   (환경변수는 app 을 import 하기 '전에' 설정해야 config 가 읽는다 → 순서 중요)
 - Pos 클래스: 실제 POS 단말처럼 HMAC 서명 헤더를 붙여 요청하는 시뮬레이터.
   서버의 인증 규약(서명·시각·nonce)을 그대로 따르므로 보안 로직까지 함께 검증된다.
@@ -13,7 +14,9 @@ import tempfile
 from pathlib import Path
 
 _tmp = tempfile.mkdtemp()
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+# 기본은 임시 SQLite. CI 의 PostgreSQL 잡처럼 DATABASE_URL 이 미리 지정돼 있으면 그 DB 를 쓴다.
+# (지정한 DB 는 비어 있어야 한다: 테스트가 고정 아이디로 가입하므로 재실행 시 중복 오류가 난다)
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{_tmp}/test.db")
 os.environ["ADMIN_API_KEY"] = "test-admin-key"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

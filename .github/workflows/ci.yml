@@ -33,3 +33,30 @@ jobs:
           name: sandbox-api
           path: ci-output/
 
+  test-postgres:
+    # 같은 테스트를 PostgreSQL 에서도 실행 (건별 수수료 SQL, 동시성 UPDATE 등 DB 별 차이 확인)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mobilpay
+          POSTGRES_PASSWORD: mobilpay
+          POSTGRES_DB: mobilpay_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mobilpay -d mobilpay_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://mobilpay:mobilpay@localhost:5432/mobilpay_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests
