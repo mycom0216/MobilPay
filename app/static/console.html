@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MobilPay 운영 콘솔</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1c2330; --mute:#6b7585; --line:#e2e6ec; --brand:#1f5eff; --ok:#12805c; --warn:#b26a00; --bad:#c62828; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f141b; --card:#171e28; --ink:#e8edf4; --mute:#8d99ab; --line:#263140; --brand:#6b9bff; --ok:#4cc79a; --warn:#f0b04a; --bad:#ff7b7b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,"Segoe UI","Malgun Gothic",sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:12px; align-items:center; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; margin-right:auto; }
+  main { max-width:1100px; margin:0 auto; padding:16px; }
+  nav { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  nav button { background:var(--card); color:var(--ink); border:1px solid var(--line); padding:6px 14px; border-radius:6px; cursor:pointer; }
+  nav button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--mute); font-weight:600; }
+  .scroll { overflow-x:auto; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  input, select { padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); }
+  button.act { padding:3px 10px; border:1px solid var(--line); border-radius:5px; background:var(--card); color:var(--ink); cursor:pointer; margin-right:4px; }
+  button.act:hover { border-color:var(--brand); }
+  button.primary { background:var(--brand); color:#fff; border:0; padding:7px 14px; border-radius:6px; cursor:pointer; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; border:1px solid currentColor; }
+  .ACTIVE,.COMPLETED,.PAID { color:var(--ok); } .SUSPENDED,.REQUESTED,.CREATED { color:var(--warn); } .CLOSED,.REJECTED { color:var(--bad); }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
+  #msg { padding:8px 12px; border-radius:6px; margin-bottom:12px; display:none; }
+  #msg.ok { display:block; background:color-mix(in srgb,var(--ok) 18%,transparent); color:var(--ok); }
+  #msg.err { display:block; background:color-mix(in srgb,var(--bad) 18%,transparent); color:var(--bad); }
+  .empty { color:var(--mute); padding:20px; text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MobilPay 운영 콘솔</h1>
+  <input id="key" type="password" placeholder="관리자 API 키" autocomplete="off" size="26">
+  <button class="primary" id="connect">연결</button>
+  <span id="who" style="color:var(--mute)"></span>
+</header>
+<main>
+  <div id="msg" role="status"></div>
+  <nav id="tabs"></nav>
+  <section id="view"><div class="empty">관리자 키를 입력하고 연결하세요. 키는 이 탭의 메모리/세션에만 보관되며 서버로 가는 요청 헤더에만 쓰입니다.</div></section>
+</main>
+<script>
+"use strict";
+// 모든 값은 textContent 로만 화면에 넣는다(서버 데이터를 HTML 로 해석하지 않음 → XSS 방지).
+const $ = (id) => document.getElementById(id);
+const won = (n) => Number(n).toLocaleString("ko-KR");
+const kst = (iso) => iso ? new Date(iso).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) : "-";
+let KEY = sessionStorage.getItem("mp_admin_key") || "";
+let TAB = "settlements";
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) e.append(c instanceof Node ? c : document.createTextNode(c ?? ""));
+  return e;
+}
+const tag = (s) => h("span", { class: "tag " + s }, s);
+function say(text, ok = true) { const m = $("msg"); m.className = ok ? "ok" : "err"; m.textContent = text; setTimeout(() => { m.className = ""; }, 4000); }
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { "X-Admin-Key": KEY, ...(body ? { "Content-Type": "application/json" } : {}) },
+                                body: body ? JSON.stringify(body) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((data.error && data.error.message) || ("HTTP " + r.status));
+  return data;
+}
+async function act(fn, okText) {
+  try { await fn(); say(okText); await render(); } catch (e) { say(e.message, false); }
+}
+function table(cols, rows) {
+  if (!rows.length) return h("div", { class: "empty" }, "데이터가 없습니다");
+  return h("div", { class: "scroll" }, h("table", {},
+    h("thead", {}, h("tr", {}, cols.map((c) => h("th", { class: c.num ? "num" : "" }, c.t)))),
+    h("tbody", {}, rows.map((r) => h("tr", {}, cols.map((c) => h("td", { class: c.num ? "num" : "" }, c.f(r))))))));
+}
+
+const VIEWS = {
+  async merchants() {
+    const rows = await api("GET", "/v1/admin/merchants");
+    return table([
+      { t: "ID", f: (r) => r.id }, { t: "코드", f: (r) => r.code }, { t: "브랜드", f: (r) => r.brand },
+      { t: "업종", f: (r) => r.category }, { t: "수수료", num: 1, f: (r) => (r.fee_bps / 100).toFixed(2) + "%" },
+      { t: "상태", f: (r) => tag(r.status) },
+      { t: "변경", f: (r) => ["ACTIVE", "SUSPENDED", "CLOSED"].filter((s) => s !== r.status).map((s) =>
+          h("button", { class: "act", onclick: () => { if (confirm(r.code + " 상태를 " + s + " 로 변경할까요?"))
+            act(() => api("POST", `/v1/admin/merchants/${r.id}/status?status=${s}`), "상태를 변경했습니다"); } }, s)) },
+    ], rows);
+  },
+  async settlements() {
+    const y = new Date(Date.now() + 9 * 3600e3 - 86400e3).toISOString().slice(0, 10);
+    const date = h("input", { type: "date", value: y });
+    const rows = await api("GET", "/v1/admin/settlements");
+    return h("div", {},
+      h("div", { class: "row" }, h("label", {}, "정산일(KST) "), date,
+        h("button", { class: "primary", onclick: () => act(async () => {
+          const r = await api("POST", "/v1/admin/settlements/run?settle_date=" + date.value);
+          say(r.length + "건 생성"); }, "정산을 실행했습니다") }, "일 정산 실행")),
+      table([
+        { t: "ID", f: (r) => r.id }, { t: "가맹점", f: (r) => r.merchant_id }, { t: "정산일", f: (r) => r.settle_date },
+        { t: "승인", num: 1, f: (r) => won(r.sales) }, { t: "취소", num: 1, f: (r) => won(r.cancel) },
+        { t: "순매출", num: 1, f: (r) => won(r.net) }, { t: "수수료", num: 1, f: (r) => won(r.fee) },
+        { t: "지급액", num: 1, f: (r) => won(r.payout) }, { t: "상태", f: (r) => tag(r.status) },
+        { t: "처리", f: (r) => r.status === "PAID" ? "" : h("button", { class: "act", onclick: () =>
+            act(() => api("POST", `/v1/admin/settlements/${r.id}/paid`), "지급완료 처리했습니다") }, "지급완료") },
+      ], rows));
+  },
+  async withdrawals() {
+    const sel = h("select", {}, ["", "REQUESTED", "COMPLETED", "REJECTED"].map((s) => h("option", { value: s }, s || "전체")));
+    sel.value = VIEWS._wdFilter || "REQUESTED";
+    sel.addEventListener("change", () => { VIEWS._wdFilter = sel.value; render(); });
+    const rows = await api("GET", "/v1/admin/withdrawals" + (sel.value ? "?status=" + sel.value : ""));
+    return h("div", {}, h("div", { class: "row" }, h("label", {}, "상태 "), sel),
+      table([
+        { t: "ID", f: (r) => r.id }, { t: "출금번호", f: (r) => r.withdrawal_no }, { t: "회원", f: (r) => r.member_id },
+        { t: "금액", num: 1, f: (r) => won(r.amount) }, { t: "은행", f: (r) => r.bank_code }, { t: "계좌", f: (r) => r.account },
+        { t: "신청", f: (r) => kst(r.requested_at) }, { t: "상태", f: (r) => tag(r.status) }, { t: "사유", f: (r) => r.reject_reason },
+        { t: "처리", f: (r) => r.status !== "REQUESTED" ? "" : [
+          h("button", { class: "act", onclick: () => { if (confirm(r.withdrawal_no + " 송금 완료 처리할까요?"))
+            act(() => api("POST", `/v1/admin/withdrawals/${r.id}/complete`), "완료 처리했습니다"); } }, "송금완료"),
+          h("button", { class: "act", onclick: () => { const reason = prompt("거절 사유(회원 잔액이 환원됩니다)", "계좌 오류");
+            if (reason !== null) act(() => api("POST", `/v1/admin/withdrawals/${r.id}/reject`, { reason }), "거절하고 환원했습니다"); } }, "거절")] },
+      ], rows));
+  },
+  async audit() {
+    const rows = await api("GET", "/v1/admin/audit-logs?limit=200");
+    return table([
+      { t: "시각(KST)", f: (r) => kst(r.created_at) }, { t: "운영자", f: (r) => r.actor }, { t: "행위", f: (r) => r.action },
+      { t: "대상", f: (r) => r.target }, { t: "상세", f: (r) => r.detail },
+    ], rows);
+  },
+};
+const NAMES = { settlements: "정산", withdrawals: "출금 처리", merchants: "가맹점", audit: "감사로그" };
+
+async function render() {
+  $("tabs").replaceChildren(...Object.keys(NAMES).map((k) =>
+    h("button", { class: k === TAB ? "on" : "", onclick: () => { TAB = k; render(); } }, NAMES[k])));
+  try { $("view").replaceChildren(await VIEWS[TAB]()); }
+  catch (e) { $("view").replaceChildren(h("div", { class: "empty" }, e.message)); }
+}
+async function connect() {
+  KEY = $("key").value.trim() || KEY;
+  try { await api("GET", "/v1/admin/merchants"); sessionStorage.setItem("mp_admin_key", KEY); $("key").value = "";
+        $("who").textContent = "연결됨"; await render(); }
+  catch (e) { $("who").textContent = ""; say("연결 실패: " + e.message, false); }
+}
+$("connect").addEventListener("click", connect);
+$("key").addEventListener("keydown", (e) => { if (e.key === "Enter") connect(); });
+if (KEY) connect();
+</script>
+</body>
+</html>

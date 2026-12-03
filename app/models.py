@@ -86,7 +86,7 @@ class WalletTransaction(Base):
     __doc__ = "지갑 거래내역(회원 노출용 원장)"
     id: Mapped[int] = pk()
     wallet_id: Mapped[int] = mapped_column(ForeignKey("wallets.id"), index=True, comment="지갑 FK")
-    type: Mapped[str] = mapped_column(String(10), comment="유형: CHARGE/PAY/REFUND")
+    type: Mapped[str] = mapped_column(String(10), comment="유형: CHARGE/PAY/REFUND/WITHDRAW/WD_REFUND")
     amount: Mapped[int] = mapped_column(BigInteger, comment="거래금액(원, 항상 양수)")
     balance_after: Mapped[int] = mapped_column(BigInteger, comment="거래 후 잔액")
     ref_no: Mapped[str] = mapped_column(String(64), comment="참조번호(입금참조/결제번호/취소번호)")
@@ -235,6 +235,25 @@ class Settlement(Base):
     paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, comment="지급완료일시")
     # 가맹점 + 날짜당 정산은 1건만 → 정산을 두 번 돌려도 중복 생성되지 않는다
     __table_args__ = (UniqueConstraint("merchant_id", "settle_date", name="uq_settlement_day"),)
+
+
+class Withdrawal(Base):
+    __tablename__ = "withdrawals"
+    __doc__ = "출금(지갑 잔액 → 회원 계좌 송금) 요청. 신청 즉시 잔액이 차감되고, 거절되면 환원"
+    id: Mapped[int] = pk()
+    withdrawal_no: Mapped[str] = mapped_column(String(24), unique=True, comment="출금번호")
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True, comment="회원 FK")
+    wallet_id: Mapped[int] = mapped_column(ForeignKey("wallets.id"), index=True, comment="지갑 FK")
+    amount: Mapped[int] = mapped_column(BigInteger, comment="출금금액(원)")
+    bank_code: Mapped[str] = mapped_column(String(3), comment="은행 코드(금융결제원 3자리)")
+    account_masked: Mapped[str] = mapped_column(String(30), comment="마스킹된 계좌번호(실계좌번호 미보관, 끝 4자리만)")
+    client_request_id: Mapped[str] = mapped_column(String(64), comment="앱이 만든 요청 ID(멱등키)")
+    status: Mapped[str] = mapped_column(String(10), default="REQUESTED", comment="상태: REQUESTED/COMPLETED/REJECTED")
+    reject_reason: Mapped[str] = mapped_column(String(100), default="", comment="거절 사유")
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True, comment="신청일시(UTC)")
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, comment="처리(완료/거절)일시")
+    __table_args__ = (UniqueConstraint("wallet_id", "client_request_id", name="uq_withdrawal_idem"),
+                      CheckConstraint("amount > 0", name="ck_withdrawal_amount_pos"))
 
 
 # -----------------------------------------------------------------------------

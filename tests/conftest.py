@@ -18,6 +18,9 @@ _tmp = tempfile.mkdtemp()
 # (지정한 DB 는 비어 있어야 한다: 테스트가 고정 아이디로 가입하므로 재실행 시 중복 오류가 난다)
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_tmp}/test.db")
 os.environ["ADMIN_API_KEY"] = "test-admin-key"
+os.environ.setdefault("RATE_LIMIT_ENABLED", "0")    # 테스트는 한 IP 로 수십 번 로그인하므로 기본은 끔(전용 테스트에서 켬)
+os.environ.setdefault("CLEANUP_INTERVAL_SEC", "0")  # 백그라운드 정리 루프는 테스트에서 돌리지 않는다
+os.environ.setdefault("LOG_LEVEL", "WARNING")       # 접근 로그가 테스트 출력에 쏟아지지 않게
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import json  # noqa: E402

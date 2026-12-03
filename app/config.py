@@ -10,6 +10,20 @@
 """
 import os
 
+
+def _bool(name: str, default: bool) -> bool:
+    """환경변수를 true/false 로 읽는다(1, true, yes, on = 참)."""
+    v = os.getenv(name)
+    return default if v is None else v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _int(name: str, default: int) -> int:
+    """환경변수를 정수로 읽는다. 없으면 기본값."""
+    return int(os.getenv(name, default))
+
+
+APP_VERSION = "1.1.0"
+
 # 실행 환경. "production"(운영)이면 아래 비밀키가 없을 때 서버가 아예 시작되지 않게 막는다.
 ENV = os.getenv("MOBILPAY_ENV", "development")
 
@@ -54,3 +68,22 @@ MAX_BALANCE_UNVERIFIED = 500_000     # 본인인증 전 지갑에 보관 가능�
 MAX_BALANCE_VERIFIED = 2_000_000     # 본인인증 후 최대 잔액
 PER_TXN_LIMIT = 500_000              # 1회 결제 한도
 DAILY_PAY_LIMIT = 1_000_000          # 1일 결제 한도(취소분은 제외하고 계산)
+
+# ---- 출금(환불 송금) 정책 ----------------------------------------------------
+WITHDRAW_MIN = _int("WITHDRAW_MIN", 1_000)                      # 1회 최소 출금액
+WITHDRAW_DAILY_LIMIT = _int("WITHDRAW_DAILY_LIMIT", 1_000_000)  # 1일 출금 한도(거절 건 제외)
+
+# ---- 운영 ------------------------------------------------------------------
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+LOG_JSON = _bool("LOG_JSON", True)                              # 운영 로그는 한 줄 JSON(수집 도구 친화)
+TRUST_PROXY_HEADERS = _bool("TRUST_PROXY_HEADERS", False)       # 리버스 프록시 뒤에서만 X-Forwarded-For 신뢰
+CLEANUP_INTERVAL_SEC = _int("CLEANUP_INTERVAL_SEC", 3600)       # 정리 작업 주기(0 이면 끔)
+BARCODE_RETENTION_HOURS = _int("BARCODE_RETENTION_HOURS", 24)   # 만료/폐기 바코드 보관 시간
+
+# ---- 속도 제한(무차별 대입·남용 방어) -----------------------------------------
+RATE_LIMIT_ENABLED = _bool("RATE_LIMIT_ENABLED", True)
+RATE_LOGIN_PER_MIN = _int("RATE_LOGIN_PER_MIN", 10)             # 같은 IP+아이디 조합, 분당
+RATE_LOGIN_IP_PER_MIN = _int("RATE_LOGIN_IP_PER_MIN", 60)       # 같은 IP, 분당 (여러 아이디를 돌려 대입하는 공격 방어)
+RATE_SIGNUP_PER_HOUR = _int("RATE_SIGNUP_PER_HOUR", 20)         # 같은 IP, 시간당
+RATE_BARCODE_PER_MIN = _int("RATE_BARCODE_PER_MIN", 30)         # 같은 회원, 분당
+RATE_WITHDRAW_PER_HOUR = _int("RATE_WITHDRAW_PER_HOUR", 10)     # 같은 회원, 시간당

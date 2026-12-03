@@ -13,6 +13,7 @@
   WALLET:{id}     : 회원 지갑 잔액  (회사 입장에서 '돌려줘야 할 돈' = 부채/선수금)
   MERCHANT:{id}   : 가맹점에 줘야 할 돈 (미지급금)
   FEE_REVENUE     : 수수료 수익
+  WITHDRAW_PAYABLE: 출금 신청 후 송금 완료 전의 '지급 예정금'
 
 대표 분개 예시 (결제 12,000원)
   차변 WALLET:1     12,000   (회원에게 갚을 돈이 줄어듦)
@@ -26,6 +27,7 @@ from ..models import LedgerEntry
 
 CASH = "CASH"
 FEE_REVENUE = "FEE_REVENUE"
+WITHDRAW_PAYABLE = "WITHDRAW_PAYABLE"  # 출금 신청 후 송금 전, 회원에게 줄 돈
 
 
 def wallet_acct(wallet_id: int) -> str:
