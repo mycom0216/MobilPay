@@ -1,5 +1,7 @@
 # MobilPay
 
+[![CI](https://github.com/mycom0216/MobilPay/actions/workflows/ci.yml/badge.svg)](https://github.com/mycom0216/MobilPay/actions/workflows/ci.yml)
+
 모바일 바코드 선불 결제 플랫폼 (회원 지갑 · 1회용 결제 바코드 · 가맹점 POS 승인/취소 · 일 정산 · 복식부기 원장).
 
 ```powershell
@@ -8,6 +10,20 @@ python -m pytest -q
 python -m app.cli seed
 uvicorn app.main:app --reload     # Swagger: http://localhost:8000/docs
 ```
+
+## 테스트와 CI
+- `python -m pytest -q` → 16 passed (결제·취소·정산·보안·한도·로그인 잠금·**승인/취소 동시성**·원장 불변식).
+- 기본은 임시 SQLite 로 실행하고, `DATABASE_URL` 을 지정하면 같은 테스트를 그 DB 로 실행합니다.
+  지정한 DB 는 비어 있어야 합니다(테스트가 고정 아이디로 가입).
+  ```powershell
+  $env:DATABASE_URL = "postgresql+psycopg://user:pw@localhost:5432/mobilpay_test"
+  python -m pytest -q
+  ```
+- GitHub Actions(`.github/workflows/ci.yml`)가 push·PR 마다 **SQLite 와 PostgreSQL 16 양쪽**에서 테스트를 실행하고 서버 기동까지 확인합니다.
+
+## 정산 수수료 규칙
+수수료 = 승인 **건별** 수수료(승인액 × bp ÷ 10000, 원 단위 절사) − 취소분 환수(결제 수수료 × 누적 취소 비율의 증분).
+취소를 여러 번에 나눠, 며칠에 걸쳐 해도 전액 취소되면 수수료는 정확히 0이 됩니다. 정산 후 취소는 취소일 정산에 음수(환수)로 반영됩니다.
 
 ## 운영 환경 변수
 `MOBILPAY_ENV=production` 이면 아래가 없을 때 기동하지 않습니다.
@@ -29,7 +45,7 @@ KG모빌리언스·카드사·은행·각 브랜드 POS와 연결되지 않은 �
 ### 실제 서버 대상 통합 시나리오 실행 결과
 `python scripts/demo_flow.py` 로 실행 중인 서버에 HTTP 호출: 가입 → 충전 → 바코드 발급 → 세븐일레븐 POS 결제 →
 재전송(멱등) → 바코드 재사용 거부 → 서명 위조 거부 → 부분취소 → 취소 한도 초과 거부 → 잔액 검증(43,000원 일치).
-자동 테스트 `python -m pytest -q` 는 7 passed.
+자동 테스트 `python -m pytest -q` 는 16 passed.
 
 ![실행 결과](docs/images/test_result.jpg)
 
