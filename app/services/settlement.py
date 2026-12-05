@@ -96,6 +96,7 @@ def run_daily(db: Session, settle_date: date) -> list[Settlement]:
 
     out = []
     # 승인 또는 취소가 하나라도 있었던 가맹점만 순회
+    # 승인 집합과 취소 집합의 합집합을 사용한다. 오늘 새 승인이 없고 이전 거래를 취소한 가맹점도 일 정산에 포함된다.
     for mid in sorted(set(sales) | set(cancels)):
         # 이미 이 날짜 정산이 있으면 건너뜀
         if db.scalar(select(Settlement.id).where(Settlement.merchant_id == mid, Settlement.settle_date == settle_date)):
@@ -118,6 +119,7 @@ def run_daily(db: Session, settle_date: date) -> list[Settlement]:
             ledger.post(db, "SETTLEMENT", f"{mid}:{settle_date}", lines)
             db.commit()
             out.append(st)
+        # 정산 행과 대응 원장 분개는 같은 트랜잭션이다. 현재 가맹점 실패 시 둘 다 되돌리되 이미 커밋한 다른 가맹점은 건드리지 않는다.
         except IntegrityError:  # 다른 프로세스가 먼저 같은 정산을 만들었다 → 이 가맹점은 건너뜀
             db.rollback()
     return out
