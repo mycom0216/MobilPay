@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q tests
       - name: Check server starts in CI sandbox
         run: |
@@ -58,5 +58,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
+      # 운영과 같은 방식으로 스키마를 만든다: Alembic 마이그레이션이 PostgreSQL 에서 실제로 동작하는지 검증
+      - run: alembic upgrade head
       - run: python -m pytest -q tests
+
+  docker-build:
+    # 운영 이미지가 실제로 빌드되고, PostgreSQL 에 마이그레이션한 뒤 기동해 헬스체크에 응답하는지 확인
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t mobilpay:ci .
+      - name: Smoke test the production image against PostgreSQL
+        env:
+          DB_URL: postgresql+psycopg://mobilpay:mobilpay@mp-db:5432/mobilpay
+        run: |
+          docker network create mp-net
+          docker run -d --name mp-db --network mp-net -e POSTGRES_USER=mobilpay -e POSTGRES_PASSWORD=mobilpay -e POSTGRES_DB=mobilpay postgres:16
+          for i in $(seq 1 30); do docker exec mp-db pg_isready -U mobilpay -d mobilpay && break; sleep 1; done
+          docker run --rm --network mp-net -e DATABASE_URL="$DB_URL" -e JWT_SECRET=ci-jwt -e MASTER_KEY=ci-master -e BARCODE_PEPPER=ci-pepper -e ADMIN_API_KEY=ci-admin mobilpay:ci alembic upgrade head
+          docker run -d --name mp-api --network mp-net -p 8000:8000 -e DATABASE_URL="$DB_URL" -e JWT_SECRET=ci-jwt -e MASTER_KEY=ci-master -e BARCODE_PEPPER=ci-pepper -e ADMIN_API_KEY=ci-admin mobilpay:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/readyz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8000/healthz
+          curl -fsS -o /dev/null http://127.0.0.1:8000/console
+          curl -fsS -H "X-Admin-Key: ci-admin" http://127.0.0.1:8000/v1/admin/merchants
+      - if: failure()
+        run: docker logs mp-api || true

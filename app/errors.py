@@ -16,11 +16,12 @@ ApiError 를 raise(발생)시킵니다. main.py 의 예외 처리기가 이를 �
 class ApiError(Exception):
     """API 응답으로 바로 변환되는 업무 예외."""
 
-    def __init__(self, code: str, message: str, status: int = 400):
+    def __init__(self, code: str, message: str, status: int = 400, headers: dict | None = None):
         self.code, self.message, self.status = code, message, status
+        self.headers = headers or {}  # 예) 429 응답의 Retry-After
         super().__init__(f"{code}: {message}")
 
 
-def err(code: str, message: str, status: int = 400) -> ApiError:
+def err(code: str, message: str, status: int = 400, headers: dict | None = None) -> ApiError:
     """ApiError 를 짧게 만드는 도우미. 사용법: raise err("CODE", "설명", 422)"""
-    return ApiError(code, message, status)
+    return ApiError(code, message, status, headers)

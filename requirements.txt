@@ -2,6 +2,7 @@ fastapi
 uvicorn
 sqlalchemy>=2.0
 pydantic>=2
-pytest
-httpx
+alembic>=1.13
 psycopg[binary]>=3.2
+cryptography>=42
+httpx

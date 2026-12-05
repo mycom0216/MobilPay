@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MobilPay 충전</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1c2330; --mute:#6b7585; --line:#e2e6ec; --brand:#1f5eff; --ok:#12805c; --bad:#c62828; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f141b; --card:#171e28; --ink:#e8edf4; --mute:#8d99ab; --line:#263140; --brand:#6b9bff; --ok:#4cc79a; --bad:#ff7b7b; } }
+  body { margin:0; font:16px/1.5 -apple-system,"Segoe UI","Malgun Gothic",sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:420px; margin:0 auto; padding:20px 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  h1 { font-size:18px; margin:0 0 14px; }
+  .amounts { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:12px 0; }
+  button { font:inherit; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button.primary { width:100%; background:var(--brand); color:#fff; border:0; padding:13px; font-weight:600; }
+  button:disabled { opacity:.5; }
+  input { width:100%; box-sizing:border-box; font:inherit; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); }
+  #msg { margin-top:14px; padding:10px 12px; border-radius:8px; display:none; }
+  #msg.ok { display:block; color:var(--ok); border:1px solid var(--ok); }
+  #msg.bad { display:block; color:var(--bad); border:1px solid var(--bad); }
+  .mute { color:var(--mute); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>지갑 충전</h1>
+    <div id="form">
+      <label class="mute" for="amt">충전 금액(원)</label>
+      <input id="amt" type="number" inputmode="numeric" min="1000" step="1000" value="10000">
+      <div class="amounts"><button data-a="10000">1만</button><button data-a="30000">3만</button><button data-a="50000">5만</button></div>
+      <button class="primary" id="pay">결제하기</button>
+      <p class="mute">로그인 토큰은 앱이 주소 뒤 <code>#token=…</code> 로 넘겨줍니다(서버로 전송되지 않습니다).</p>
+    </div>
+    <div id="msg" role="status"></div>
+  </div>
+</main>
+<script src="https://js.tosspayments.com/v2/standard"></script>
+<script>
+"use strict";
+// 흐름: (1) 서버에 주문 생성 → (2) 토스 결제창 → (3) 성공 주소로 돌아오면 서버에 승인 요청 → 결과 표시
+const $ = (id) => document.getElementById(id);
+const store = { get: (k) => { try { return sessionStorage.getItem(k) || ""; } catch (e) { return ""; } },
+                set: (k, v) => { try { sessionStorage.setItem(k, v); } catch (e) {} } };
+const frag = new URLSearchParams(location.hash.slice(1));
+if (frag.get("token")) { store.set("mp_token", frag.get("token")); history.replaceState(null, "", location.pathname + location.search); }
+const TOKEN = store.get("mp_token");
+function say(t, ok) { const m = $("msg"); m.className = ok ? "ok" : "bad"; m.textContent = t; }
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { "Authorization": "Bearer " + TOKEN, "Content-Type": "application/json" },
+                                body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((d.error && d.error.message) || ("HTTP " + r.status));
+  return d;
+}
+document.querySelectorAll(".amounts button").forEach((b) => b.addEventListener("click", () => { $("amt").value = b.dataset.a; }));
+
+$("pay").addEventListener("click", async () => {
+  if (!TOKEN) return say("로그인이 필요합니다(앱에서 다시 열어주세요).", false);
+  $("pay").disabled = true;
+  try {
+    const o = await api("POST", "/v1/me/charges", { amount: Number($("amt").value) });
+    const toss = TossPayments(o.client_key);
+    await toss.payment({ customerKey: o.customer_key }).requestPayment({
+      method: "CARD", amount: { currency: "KRW", value: o.amount }, orderId: o.order_id, orderName: o.order_name,
+      successUrl: location.origin + "/checkout", failUrl: location.origin + "/checkout" });
+  } catch (e) { say(e.message || "결제를 시작하지 못했습니다", false); $("pay").disabled = false; }
+});
+
+// 결제창에서 돌아온 경우: 성공이면 paymentKey/orderId/amount, 실패면 code/message 가 쿼리로 온다.
+(async () => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("code")) { $("form").style.display = "none"; return say("결제가 취소되었거나 실패했습니다: " + (q.get("message") || q.get("code")), false); }
+  if (!q.get("paymentKey")) return;
+  $("form").style.display = "none"; say("결제를 확인하는 중입니다…", true);
+  try {
+    const r = await api("POST", "/v1/me/charges/confirm", { payment_key: q.get("paymentKey"), order_id: q.get("orderId"), amount: Number(q.get("amount")) });
+    say(r.status === "DONE" ? Number(r.amount).toLocaleString("ko-KR") + "원이 충전되었습니다." : "결제 확인 중입니다(상태: " + r.status + "). 잠시 후 충전 내역을 확인해주세요.", r.status === "DONE");
+  } catch (e) { say(e.message, false); }
+  history.replaceState(null, "", "/checkout");
+})();
+</script>
+</body>
+</html>

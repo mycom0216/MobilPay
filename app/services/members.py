@@ -74,15 +74,9 @@ def login(db: Session, login_id: str, password: str) -> str:
     return create_token(m.id)
 
 
-def issue_barcode(db: Session, member: Member, pin: str):
-    """결제 PIN 을 확인한 뒤 1회용 바코드를 발급한다.
-    - 반환: (Barcode 행, 바코드 원문). 원문은 이때 단 한 번만 알 수 있다(DB에는 해시만 저장).
-    - 회원당 동시에 유효한 바코드는 1개: 새로 발급하면 이전 미사용 바코드는 즉시 폐기.
-    """
-    _check_lock(member)
-    if member.status != "ACTIVE":
-        raise err("MEMBER_INACTIVE", "이용할 수 없는 회원입니다", 403)
-
+def verify_pin(db: Session, member: Member, pin: str) -> None:
+    """결제 PIN 확인. 틀리면 실패 횟수를 저장하고(5회면 30분 잠금) 401, 맞으면 횟수 초기화.
+    바코드 발급과 출금처럼 '돈이 나가는' 모든 동작이 같은 규칙으로 PIN 을 확인한다."""
     if not verify_secret(pin, member.pin_hash):
         member.pin_fail_count += 1
         if member.pin_fail_count >= config.PIN_MAX_FAILS:  # 5회 틀리면 30분 잠금
@@ -92,6 +86,18 @@ def issue_barcode(db: Session, member: Member, pin: str):
         db.commit()
         raise err("PIN_MISMATCH", "결제 비밀번호가 올바르지 않습니다", 401)
     member.pin_fail_count = 0
+
+
+def issue_barcode(db: Session, member: Member, pin: str):
+    """결제 PIN 을 확인한 뒤 1회용 바코드를 발급한다.
+    - 반환: (Barcode 행, 바코드 원문). 원문은 이때 단 한 번만 알 수 있다(DB에는 해시만 저장).
+    - 회원당 동시에 유효한 바코드는 1개: 새로 발급하면 이전 미사용 바코드는 즉시 폐기.
+    """
+    _check_lock(member)
+    if member.status != "ACTIVE":
+        raise err("MEMBER_INACTIVE", "이용할 수 없는 회원입니다", 403)
+
+    verify_pin(db, member, pin)
 
     now = utcnow()
     # 이전에 발급됐지만 아직 쓰지 않은 바코드를 모두 폐기

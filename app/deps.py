@@ -36,10 +36,31 @@ def current_member(authorization: str = Header(default=""), db: Session = Depend
     return m
 
 
-def require_admin(x_admin_key: str = Header(default="")):
-    """운영자 API 키 확인. compare_digest 는 비교 시간이 일정해 키를 추측하는 타이밍 공격을 막는다."""
-    if not hmac.compare_digest(x_admin_key.encode(), config.ADMIN_API_KEY.encode()):
+def admin_keys() -> dict[str, str]:
+    """ADMIN_API_KEY 환경변수를 {키: 운영자이름} 으로 해석한다.
+    - 키 하나:                `abc123`                → 이름 'admin'
+    - 운영자별 키(쉼표 구분): `kim=abc123,lee=def456`  → 감사로그에 누가 했는지 남는다
+    - 키 교체(로테이션): 새 키를 추가해 둘 다 허용 → 모든 클라이언트가 옮겨 가면 옛 키 삭제."""
+    out: dict[str, str] = {}
+    for part in config.ADMIN_API_KEY.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        name, key = part.split("=", 1) if "=" in part else ("admin", part)
+        out[key] = name.strip() or "admin"
+    return out
+
+
+def require_admin(x_admin_key: str = Header(default="")) -> str:
+    """운영자 API 키 확인 후 운영자 이름을 돌려준다(감사로그 행위자).
+    compare_digest 는 비교 시간이 일정해 키를 추측하는 타이밍 공격을 막는다."""
+    who = None
+    for key, name in admin_keys().items():  # 일치해도 끝까지 돌아 비교 시간을 일정하게 유지
+        if hmac.compare_digest(x_admin_key.encode(), key.encode()):
+            who = name
+    if who is None:
         raise err("FORBIDDEN", "운영자 권한이 필요합니다", 403)
+    return who
 
 
 class PosContext:

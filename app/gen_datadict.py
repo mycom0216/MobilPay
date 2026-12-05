@@ -49,20 +49,26 @@ def main():
           "| 구분 | 값 | 의미 |", "|---|---|---|",
           "| 회원상태 | ACTIVE / LOCKED / WITHDRAWN | 정상 / 잠김 / 탈퇴 |",
           "| 지갑상태 | ACTIVE / SUSPENDED | 정상 / 정지 |",
-          "| 거래유형 | CHARGE / PAY / REFUND | 충전 / 결제 / 결제취소환불 |",
+          "| 거래유형 | CHARGE / PAY / REFUND / WITHDRAW / WD_REFUND / CHG_REFUND / CHG_REVERT | 충전 / 결제 / 결제취소환불 / 출금신청 / 출금거절환원 / 충전환불 / 충전환불실패복원 |",
+          "| 출금상태 | REQUESTED / COMPLETED / REJECTED | 신청 / 송금완료 / 거절 |",
           "| 바코드상태 | ISSUED / USED / REVOKED | 발급 / 사용 / 폐기(재발급) — 만료는 `expires_at` 로 판정 |",
           "| 결제상태 | APPROVED / PARTIAL_CANCELED / CANCELED | 승인 / 부분취소 / 전체취소 |",
           "| 가맹점·점포 상태 | ACTIVE / SUSPENDED / CLOSED | 정상 / 일시중지 / 해지 |",
           "| 업종 | CVS / CAFE / MART / FOOD / ETC | 편의점 / 카페 / 마트 / 외식 / 기타 |",
           "| 정산상태 | CREATED / PAID | 생성 / 지급완료 |",
-          "| 원장 계정 | CASH, WALLET:{id}, MERCHANT:{id}, FEE_REVENUE | 현금 / 회원 선수금 / 가맹점 미지급금 / 수수료수익 |", "",
+          "| 원장 계정 | CASH, WALLET:{id}, MERCHANT:{id}, FEE_REVENUE, WITHDRAW_PAYABLE, PG_RECEIVABLE | 현금 / 회원 선수금 / 가맹점 미지급금 / 수수료수익 / 출금 지급예정금 / PG 정산 전 받을 돈 |", "",
           "## 5. 원장 분개 규칙", "",
           "| 이벤트 | 차변 | 대변 |", "|---|---|---|",
-          "| 충전(입금확정) | CASH | WALLET:{id} |",
+          "| 충전(은행 입금확정) | CASH | WALLET:{id} |",
+          "| 충전(PG 카드 승인) | PG_RECEIVABLE | WALLET:{id} |",
+          "| 충전 환불(PG 취소) | WALLET:{id} | PG_RECEIVABLE |",
           "| 결제 | WALLET:{id} | MERCHANT:{id} |",
           "| 결제취소 | MERCHANT:{id} | WALLET:{id} |",
-          "| 일 정산 | MERCHANT:{id} (순매출) | FEE_REVENUE(수수료) + CASH(지급액) |", "",
-          "불변식: ① 모든 `txn_id` 에서 차변합 = 대변합 ② `wallets.balance` 합계 = 원장 `WALLET:*` 계정의 (대변-차변) 합계. 두 불변식은 자동화 테스트(`test_ledger_is_balanced`)로 검증됩니다.", ""]
+          "| 일 정산 | MERCHANT:{id} (순매출) | FEE_REVENUE(수수료) + CASH(지급액) |",
+          "| 출금 신청 | WALLET:{id} | WITHDRAW_PAYABLE |",
+          "| 출금 송금완료 | WITHDRAW_PAYABLE | CASH |",
+          "| 출금 거절(환원) | WITHDRAW_PAYABLE | WALLET:{id} |", "",
+          "불변식: ① 모든 `txn_id` 에서 차변합 = 대변합 ② `wallets.balance` 합계 = 원장 `WALLET:*` 계정의 (대변-차변) 합계. 두 불변식은 자동화 테스트(`test_ledger_is_balanced`, `test_ledger_still_balances_with_withdrawals`)로 검증됩니다.", ""]
     OUT.write_text("\n".join(L), encoding="utf-8")
     print("wrote", OUT)
 

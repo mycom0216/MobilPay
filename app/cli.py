@@ -4,6 +4,8 @@
 사용법
   python -m app.cli seed                 가맹점 초기 데이터 적재 (세븐일레븐, GS25, CU ...)
   python -m app.cli terminal-secret 1    1번 단말의 서명키 출력 (POS 개발/점검용)
+  python -m app.cli cleanup              만료 바코드·오래된 Nonce 정리 (서버가 주기 실행하지만 수동/크론용)
+  python -m app.cli settle 2026-12-02    해당 한국 날짜(전일 이전)의 일 정산 실행 (크론 등록용, 멱등)
 
 주의: seed 의 수수료율·사업자번호는 '예시값'이다. 실제 운영에서는 계약 정보로 교체해야 한다.
 """
@@ -11,7 +13,9 @@ import sys
 
 from sqlalchemy import select
 
+from . import config, maintenance
 from .db import SessionLocal, engine
+from .observability import setup_logging
 from .models import Base, Merchant, Store, Terminal
 from .security import terminal_secret
 
@@ -29,7 +33,8 @@ MERCHANTS = [
 
 def seed():
     """가맹점마다 (가맹점 → 본점 1개 → 단말 1대)를 만든다. 이미 있으면 건너뛰므로 여러 번 실행해도 안전."""
-    Base.metadata.create_all(engine)
+    if config.ENV != "production":  # 운영 스키마는 Alembic 으로만 만든다(alembic upgrade head)
+        Base.metadata.create_all(engine)
     with SessionLocal() as db:
         for code, brand, name, cat, biz, bps in MERCHANTS:
             m = db.scalar(select(Merchant).where(Merchant.code == code))
@@ -54,5 +59,16 @@ if __name__ == "__main__":
         with SessionLocal() as db:
             t = db.get(Terminal, int(sys.argv[2]))
             print(terminal_secret(t.id, t.key_version) if t else "terminal not found")
+    elif cmd == "cleanup":
+        setup_logging()
+        print(maintenance.run_once())
+    elif cmd == "settle" and len(sys.argv) == 3:
+        from datetime import date
+
+        from .services import settlement
+        setup_logging()
+        with SessionLocal() as db:
+            rows = settlement.run_daily(db, date.fromisoformat(sys.argv[2]))
+            print(f"settled {len(rows)} merchants:", [(r.merchant_id, r.net_amount, r.fee_amount) for r in rows])
     else:
         print(__doc__)

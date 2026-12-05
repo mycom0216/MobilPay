@@ -19,8 +19,10 @@ from ..models import Member, Wallet, WalletTransaction
 from . import ledger
 
 
-def deposit(db: Session, wallet_id: int, amount: int, ref_no: str, source: str) -> tuple[WalletTransaction, bool]:
-    """입금 확정 처리. 반환값 = (거래내역, 이번에 새로 처리했는지 여부)."""
+def deposit(db: Session, wallet_id: int, amount: int, ref_no: str, source: str, cash_account: str = ledger.CASH,
+            ref_type: str = "DEPOSIT") -> tuple[WalletTransaction, bool]:
+    """입금 확정 처리. 반환값 = (거래내역, 이번에 새로 처리했는지 여부).
+    cash_account: 차변 계정. 은행 입금은 CASH, PG 카드 승인은 PG_RECEIVABLE(PG 로부터 받을 돈)."""
     if amount <= 0:
         raise err("INVALID_AMOUNT", "금액은 1원 이상이어야 합니다")
 
@@ -56,7 +58,7 @@ def deposit(db: Session, wallet_id: int, amount: int, ref_no: str, source: str) 
         tx = WalletTransaction(wallet_id=wallet_id, type="CHARGE", amount=amount, balance_after=bal,
                                ref_no=ref_no, description=f"충전({source})")
         db.add(tx)
-        ledger.post(db, "DEPOSIT", ref_no, [(ledger.CASH, amount, 0), (ledger.wallet_acct(wallet_id), 0, amount)])
+        ledger.post(db, ref_type, ref_no, [(cash_account, amount, 0), (ledger.wallet_acct(wallet_id), 0, amount)])
 
         db.commit()  # 여기서 한꺼번에 확정. 위 어느 단계든 실패하면 아래 except 에서 전부 되돌린다.
         return tx, True
