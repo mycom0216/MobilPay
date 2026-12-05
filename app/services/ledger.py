@@ -52,6 +52,7 @@ def post(db: Session, ref_type: str, ref_id: str, lines: list[tuple[str, int, in
     - 여기서는 commit 하지 않는다 → 호출한 쪽(결제/충전 등)의 트랜잭션에 함께 묶여
       '결제는 됐는데 장부는 없음' 같은 불일치가 생기지 않는다.
     """
+    # 장부를 쓰기 전에 차변·대변의 합이 일치하는지 검사한다. 이 검사가 실패하면 호출자의 충전·결제 트랜잭션도 완료되지 않아야 한다.
     if sum(d for _, d, _ in lines) != sum(c for _, _, c in lines):
         raise ValueError("분개 차대 불일치")
     txn = str(uuid.uuid4())

@@ -43,6 +43,7 @@ def _refund_fee(pay_amount: int, bps: int, cum_before: int, cancel_amount: int) 
     """이번 취소로 환수할 수수료 = 결제 수수료 중 '누적 취소 비율'만큼의 증분.
     누적 기준으로 절사하므로 마지막 취소에서 (결제 수수료 - 이미 환수한 합계)가 정확히 맞춰진다."""
     f = _fee(pay_amount, bps)
+    # 부분 취소마다 따로 반올림하면 원 단위 오차가 누적된다. 누적 환급액의 전후 차이를 사용해 여러 번 취소해도 최종 합을 맞춘다.
     return f * (cum_before + cancel_amount) // pay_amount - f * cum_before // pay_amount
 
 
@@ -67,6 +68,7 @@ def run_daily(db: Session, settle_date: date) -> list[Settlement]:
     - 오늘/미래 날짜는 거래가 아직 끝나지 않았으므로 거부
     """
     today_kst = (utcnow() + timedelta(hours=9)).date()
+    # 정산 일자는 한국 날짜 기준이다. 아직 거래가 진행 중인 오늘이나 미래 일자는 마감하지 않는다.
     if settle_date >= today_kst:
         raise err("SETTLE_DATE_INVALID", "정산은 전일 이전 날짜만 가능합니다", 422)
 

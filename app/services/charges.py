@@ -85,6 +85,7 @@ def create_order(db: Session, member: Member, amount: int) -> ChargeOrder:
 
 
 # ---- 3) 승인 --------------------------------------------------------------------
+# 앱이 준 금액을 저장 주문과 먼저 비교한다. 이미 완료된 주문은 다시 승인하지 않고 기존 결과를 반환한다.
 def confirm(db: Session, member: Member, payment_key: str, order_id: str, amount: int) -> ChargeOrder:
     o = _own(db, member, order_id)
     if o.amount != amount:  # 앱이 보낸 금액 위변조: PG 에 가기 전에 차단
@@ -132,6 +133,7 @@ def _lookup(client: pg.TossClient, payment_key: str) -> dict:
 
 def apply_payment(db: Session, o: ChargeOrder, p: dict) -> ChargeOrder:
     """PG 가 알려준 결제 상태(p)를 주문에 반영한다. 승인(confirm)·웹훅·정리 작업이 모두 이 함수를 쓴다(멱등)."""
+    # 적립은 결제사가 확인해 준 주문 번호·금액이 저장 주문과 일치할 때만 진행한다. 클라이언트의 값을 지갑에 바로 더하지 않는다.
     if p.get("orderId") != o.order_id or int(p.get("totalAmount", -1)) != o.amount:
         # PG 쪽 결제가 우리 주문과 다름 → 어떤 상태든 자동 반영하지 않고 사람이 보게 한다.
         _set_status(db, o.id, ("READY",), "REVIEW", fail_reason="PG 결제 정보가 주문과 다름")

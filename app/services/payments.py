@@ -44,6 +44,7 @@ def _replay_or_conflict(db: Session, p: Payment, bhash: str, amount: int) -> Pay
     - 하나라도 다르다     → 같은 주문번호로 다른 결제를 시도한 것이므로 409 거부
     """
     b = db.get(Barcode, p.barcode_id)
+    # 가맹점의 같은 주문 번호라도 입력 내용까지 같아야 재시도다. 다르면 두 요청을 같은 승인으로 처리하지 않는다.
     if b.token_hash == bhash and p.amount == amount:
         return p
     raise err("DUPLICATE_ORDER_NO", "동일 주문번호로 다른 내용의 결제가 이미 존재합니다", 409)
@@ -106,6 +107,7 @@ def approve(db: Session, terminal: Terminal, store: Store, merchant: Merchant,
             raise err("DAILY_LIMIT_EXCEEDED", f"일 결제한도({config.DAILY_PAY_LIMIT:,}원)를 초과합니다", 422)
 
         # [6] 잔액 차감 - 조건부 UPDATE (balance >= amount 일 때만 차감, 아니면 0행 → 잔액 부족)
+        # 조회와 차감 사이에 다른 요청이 들어올 수 있다. UPDATE 자체에 잔액 조건을 걸고 갱신 행 수를 확인해 음수 잔액을 방어한다.
         r = db.execute(update(Wallet).where(Wallet.id == wallet.id, Wallet.balance >= amount)
                        .values(balance=Wallet.balance - amount))
         if r.rowcount != 1:
@@ -176,6 +178,7 @@ def cancel(db: Session, merchant: Merchant, payment_no: str, merchant_cancel_no:
             raise err("CANCEL_AMOUNT_EXCEEDED", "취소 가능 금액을 초과했습니다", 422)
 
         db.refresh(p)  # UPDATE 로 바뀐 최신 값을 다시 읽어온다
+        # 누적 취소액이 승인 원금과 같아졌을 때만 완전 취소다. 그전에는 아직 취소 가능한 금액이 남아 있다.
         p.status = "CANCELED" if p.canceled_amount == p.amount else "PARTIAL_CANCELED"
 
         # 취소금을 회원 지갑에 환원
