@@ -131,6 +131,8 @@ def _lookup(client: pg.TossClient, payment_key: str) -> dict:
         raise err("PG_UNCERTAIN", "결제 결과를 확인 중입니다. 잠시 후 내역에서 확인해주세요", 502) from e
 
 
+# PG 승인 결과와 앱 내부 충전 기록은 서로 다른 상태입니다.
+# 승인 응답과 웹훅이 둘 다 도착할 수 있으므로 같은 주문에 잔액이 한 번만 반영되는지 확인하세요.
 def apply_payment(db: Session, o: ChargeOrder, p: dict) -> ChargeOrder:
     """PG 가 알려준 결제 상태(p)를 주문에 반영한다. 승인(confirm)·웹훅·정리 작업이 모두 이 함수를 쓴다(멱등)."""
     # 적립은 결제사가 확인해 준 주문 번호·금액이 저장 주문과 일치할 때만 진행한다. 클라이언트의 값을 지갑에 바로 더하지 않는다.
